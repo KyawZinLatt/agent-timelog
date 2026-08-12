@@ -1,7 +1,11 @@
 import datetime
 import re
 
-MARKER_RE = re.compile(r"<time-log>(.+?)</time-log>", re.DOTALL)
+# Single-line only (NO re.DOTALL): a canonical marker never spans newlines, so a
+# stray/example <time-log> tag shown in prose or an ASCII box cannot pair across
+# lines with a later real marker's closing tag and swallow it. This keeps markers
+# recoverable even when a session displays the tag literally many times.
+MARKER_RE = re.compile(r"<time-log>([^\n]*?)</time-log>")
 
 
 def extract_markers(text):
@@ -31,7 +35,7 @@ def is_valid_entry(entry):
     return bool(ENTRY_RE.match(" ".join(entry.split())))
 
 
-SKIP_RE = re.compile(r"<time-log>\s*SKIP\s*:\s*\S.*?</time-log>", re.DOTALL)
+SKIP_RE = re.compile(r"<time-log>\s*SKIP\s*:\s*\S[^\n]*?</time-log>")
 
 
 def has_skip(text):
