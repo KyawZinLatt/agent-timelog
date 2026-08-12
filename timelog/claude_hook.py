@@ -383,12 +383,32 @@ def main():
         )
         repo_suffix = core.dominant_subdir(main_subdirs)
 
+    # Identities already recorded in any destination log. The transcript is
+    # re-read in full on every fire, so a marker emitted days ago is re-observed
+    # every time; matched date-independently, those are re-observations of logged
+    # work rather than dates the agent got wrong.
+    logged_keys = set()
+    for log_file in destinations:
+        for line in read_existing_entries(log_file):
+            logged_keys.add(core.entry_key(line))
+
     # Normalize every emitted marker before anything else looks at it: rewrite an
     # untrustworthy date to today (UTC), then force the scope to identify its
     # workspace. A date rewrite emits a one-line stderr note. Both rewrites leave
     # non-canonical text untouched for select_new_entries to drop.
+    #
+    # An ALREADY-LOGGED marker skips date-correction and keeps the date it was
+    # logged under. Re-stamping it to the run day is what fabricated a fresh line
+    # per fire; keeping the real date also means that if the write-side dedup ever
+    # misses, the log gains a duplicate of a true date rather than a false one.
     candidates = []
     for raw in core.extract_markers(text):
+        scoped = core.normalize_scope(
+            " ".join(raw.split()), workspace_slug, repo_suffix
+        )
+        if core.entry_key(scoped) in logged_keys:
+            candidates.append(scoped)
+            continue
         corrected, old_date = core.correct_entry_date(raw, today)
         if old_date:
             print(
@@ -467,7 +487,9 @@ def main():
         existing = read_existing_entries(log_file)
         _, new = core.select_new_entries(candidates, existing)
         to_write = list(new)
-        if synth is not None and synth not in existing:
+        if synth is not None and core.entry_key(synth) not in {
+            core.entry_key(e) for e in existing
+        }:
             to_write.append(synth)
         if not to_write:
             continue

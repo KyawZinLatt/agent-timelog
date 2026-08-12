@@ -1,7 +1,11 @@
 import datetime
 import re
 
-MARKER_RE = re.compile(r"<time-log>(.+?)</time-log>", re.DOTALL)
+# Single-line only (NO re.DOTALL): a canonical marker never spans newlines, so a
+# stray/example <time-log> tag shown in prose or an ASCII box cannot pair across
+# lines with a later real marker's closing tag and swallow it. This keeps markers
+# recoverable even when a session displays the tag literally many times.
+MARKER_RE = re.compile(r"<time-log>([^\n]*?)</time-log>")
 
 
 def extract_markers(text):
@@ -31,7 +35,7 @@ def is_valid_entry(entry):
     return bool(ENTRY_RE.match(" ".join(entry.split())))
 
 
-SKIP_RE = re.compile(r"<time-log>\s*SKIP\s*:\s*\S.*?</time-log>", re.DOTALL)
+SKIP_RE = re.compile(r"<time-log>\s*SKIP\s*:\s*\S[^\n]*?</time-log>")
 
 
 def has_skip(text):
@@ -39,25 +43,56 @@ def has_skip(text):
     return bool(SKIP_RE.search(text))
 
 
+def entry_key(entry):
+    """Date-independent identity of a canonical entry.
+
+    Everything except the leading date: clock window, category, scope, summary,
+    duration. Two entries sharing a key describe the same unit of work.
+
+    Identity deliberately EXCLUDES the date because the date is the one field the
+    hook itself rewrites. A marker re-observed on a later fire gets re-stamped to
+    the run day, which under a date-inclusive key looks like new work and is
+    appended again — fabricating a billable line per fire. Keying on the stable
+    fields makes the log count work rather than fires.
+
+    Non-canonical input returns the collapsed line unchanged, preserving the old
+    exact-match behavior for anything that is not a real entry.
+    """
+    collapsed = " ".join(entry.split())
+    if not is_valid_entry(collapsed):
+        return collapsed
+    return collapsed[11:]  # strip "YYYY-MM-DD "
+
+
 def select_new_entries(candidates, existing):
     """Return (all_valid_collapsed, new_unique_collapsed).
 
     all_valid_collapsed: every candidate passing is_valid_entry (collapsed) —
         caller uses this to decide whether the session produced any valid marker.
-    new_unique_collapsed: validated entries not in `existing` and not repeated
-        within this run, first-seen order.
+    new_unique_collapsed: validated entries whose entry_key is absent from
+        `existing` and not repeated within this run, first-seen order.
+
+    Matching on entry_key rather than the whole line means an entry already in
+    the log is recognized even if its date has been rewritten since. The tradeoff
+    is deliberate: genuinely repeated work that shares a start time, end time,
+    category, scope, summary AND duration with an existing entry is treated as
+    the same entry. Suppressing a true duplicate under-logs by one line, which an
+    operator can add back; appending a re-stamped copy silently inflates billing,
+    which cannot be distinguished from real work after the fact.
     """
     valid = []
     new = []
+    existing_keys = {entry_key(e) for e in existing}
     seen = set()
     for entry in candidates:
         collapsed = " ".join(entry.split())
         if not collapsed or not is_valid_entry(collapsed):
             continue
         valid.append(collapsed)
-        if collapsed in existing or collapsed in seen:
+        key = entry_key(collapsed)
+        if key in existing_keys or key in seen:
             continue
-        seen.add(collapsed)
+        seen.add(key)
         new.append(collapsed)
     return valid, new
 
