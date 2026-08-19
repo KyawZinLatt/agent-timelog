@@ -1,0 +1,14 @@
+{
+  "name": "agent-timelog",
+  "version": "1.0.0",
+  "description": "Automatic per-session time tracking via Stop/PreCompact/SubagentStop hooks. Logs <time-log> markers, auto-synthesizes an entry when none is emitted, and never blocks a subagent.",
+  "author": {
+    "name": "KyawZinLatt",
+    "url": "https://github.com/KyawZinLatt"
+  },
+  "homepage": "https://github.com/KyawZinLatt/agent-timelog",
+  "repository": "https://github.com/KyawZinLatt/agent-timelog",
+  "license": "MIT",
+  "keywords": ["time-tracking", "hooks", "billing", "productivity", "stop-hook"],
+  "commands": ["./adapters/claude-code/commands/log.md"]
+}

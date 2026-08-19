@@ -1,0 +1,24 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "agent-timelog",
+  "description": "Automatic per-session time tracking for Claude Code.",
+  "owner": {
+    "name": "KyawZinLatt",
+    "url": "https://github.com/KyawZinLatt"
+  },
+  "plugins": [
+    {
+      "name": "agent-timelog",
+      "description": "Logs <time-log> markers on Stop, PreCompact and SubagentStop, synthesizes an entry when none is emitted, and never blocks a subagent.",
+      "source": "./",
+      "category": "productivity",
+      "keywords": [
+        "time-tracking",
+        "hooks",
+        "billing",
+        "productivity",
+        "stop-hook"
+      ]
+    }
+  ]
+}
