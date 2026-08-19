@@ -1,9 +1,43 @@
+import contextlib
 import datetime
 import json
 import os
 import sys
 
 from timelog import core
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX
+    fcntl = None
+
+
+@contextlib.contextmanager
+def exclusive_append(log_file):
+    """Hold an exclusive lock across the whole read-then-append.
+
+    Claude Code runs matching hooks in parallel, so two fires can both read the
+    same `existing` set, both judge the same marker new, and both append it.
+    Measured at 14 duplicates in 40 concurrent trials. The dedup in
+    select_new_entries is serial-safe only — it compares against what was on
+    disk when it looked, and under concurrency that snapshot is already stale.
+    Since the file is billing evidence, a duplicate here is a fabricated line.
+
+    Degrades to no locking where fcntl is unavailable rather than failing: this
+    hook must always exit 0.
+    """
+    f = open(log_file, "a", encoding="utf-8")
+    try:
+        if fcntl is not None:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        yield f
+    finally:
+        try:
+            if fcntl is not None:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        f.close()
 
 LOG_FILENAME = ".time-log.md"
 
@@ -481,23 +515,39 @@ def main():
     written_entries = []  # distinct entries written to at least one file
     written_files = []    # files that received at least one append
 
+    # A synthetic payload — a hand-run, a doc example, an install check — still
+    # writes to whatever TIMELOG_DEST names, including the operator's real
+    # global log. Warn loudly; do NOT skip on this signal, because a rotated or
+    # missing transcript in a REAL session would then silently under-log, and a
+    # missing billable line is worse than a noisy one.
+    if transcript_path and not os.path.exists(transcript_path):
+        print(
+            "[timelog] WARNING: transcript %r does not exist — this looks like a "
+            "manual invocation, but entries are still being written to: %s"
+            % (transcript_path, ", ".join(destinations)),
+            file=sys.stderr,
+        )
+
     for log_file in destinations:
         if not ensure_log_file(log_file):
             continue
-        existing = read_existing_entries(log_file)
-        _, new = core.select_new_entries(candidates, existing)
-        to_write = list(new)
-        if synth is not None and core.entry_key(synth) not in {
-            core.entry_key(e) for e in existing
-        }:
-            to_write.append(synth)
-        if not to_write:
-            continue
+        to_write = []
         try:
-            with open(log_file, "a", encoding="utf-8") as f:
+            with exclusive_append(log_file) as f:
+                # Read INSIDE the lock. Reading before taking it is the race:
+                # a concurrent fire can append between the read and the write.
+                existing = read_existing_entries(log_file)
+                _, new = core.select_new_entries(candidates, existing)
+                to_write = list(new)
+                if synth is not None and core.entry_key(synth) not in {
+                    core.entry_key(e) for e in existing
+                }:
+                    to_write.append(synth)
                 for ln in to_write:
                     f.write(ln + "\n")
         except OSError:
+            continue
+        if not to_write:
             continue
         written_files.append(log_file)
         for ln in to_write:

@@ -13,6 +13,25 @@ if [ ! -d "$CLAUDE_DIR" ]; then
   exit 1
 fi
 
+# A profile layout can symlink hooks/, commands/, settings.json and CLAUDE.md
+# into shared state, so installing "into a profile" silently rewrites files that
+# several profiles share — and appends a SECOND hook registration rather than
+# skipping, because the resolved command string differs from the live one. Two
+# registrations mean the hook fires twice per event and every entry is logged
+# twice. Refuse unless the target resolves inside the real config directory.
+REAL_TARGET="$(cd "$CLAUDE_DIR" && pwd -P)"
+REAL_DEFAULT="$(cd "$HOME/.claude" 2>/dev/null && pwd -P || echo "$HOME/.claude")"
+if [ "$REAL_TARGET" != "$REAL_DEFAULT" ]; then
+  echo "error: CLAUDE_DIR=$CLAUDE_DIR resolves to $REAL_TARGET," >&2
+  echo "       which is not $REAL_DEFAULT." >&2
+  echo "       Installing there can write through symlinks into shared profile" >&2
+  echo "       state and double-register the hook. Re-run as:" >&2
+  echo "         CLAUDE_CONFIG_DIR=\$HOME/.claude ./install.sh" >&2
+  echo "       Set TIMELOG_ALLOW_ANY_CONFIG_DIR=1 to override deliberately." >&2
+  [ "${TIMELOG_ALLOW_ANY_CONFIG_DIR:-0}" = "1" ] || exit 1
+  echo "  (override set — continuing)" >&2
+fi
+
 echo "Installing agent-timelog into $CLAUDE_DIR ..."
 
 # 1. Python files
@@ -38,6 +57,10 @@ patched = s.replace(old, new)
 open(p, "w", encoding="utf-8").write(patched)
 PY
 
+# 1b. Agent-prompt injector (PreToolUse)
+cp "$SRC/adapters/claude-code/inject-agent-timelog.js" "$HOOK_DIR/inject-agent-timelog.js"
+chmod +x "$HOOK_DIR/inject-agent-timelog.js"
+
 # 2. /log command
 mkdir -p "$CMD_DIR"
 cp "$SRC/adapters/claude-code/commands/log.md" "$CMD_DIR/log.md"
@@ -45,10 +68,12 @@ cp "$SRC/adapters/claude-code/commands/log.md" "$CMD_DIR/log.md"
 # 3. settings.json hook merge (idempotent — skips if entry already present)
 HOOK_CMD="python3 \"$HOOK_DIR/claude_hook.py\""
 REMIND_CMD="python3 \"$HOOK_DIR/remind_hook.py\""
-python3 - "$SETTINGS" "$HOOK_CMD" "$REMIND_CMD" <<'PY'
+INJECT_CMD="node \"$HOOK_DIR/inject-agent-timelog.js\""
+python3 - "$SETTINGS" "$HOOK_CMD" "$REMIND_CMD" "$INJECT_CMD" <<'PY'
 import json, os, sys
 
-settings_path, hook_cmd, remind_cmd = sys.argv[1], sys.argv[2], sys.argv[3]
+settings_path, hook_cmd, remind_cmd, inject_cmd = (
+    sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4])
 data = {}
 if os.path.exists(settings_path):
     with open(settings_path, encoding="utf-8") as f:
@@ -79,6 +104,7 @@ ensure("Stop", hook_cmd)
 ensure("PreCompact", hook_cmd)
 ensure("SubagentStop", hook_cmd)
 ensure("PostToolUse", remind_cmd, matcher="*", timeout=10)
+ensure("PreToolUse", inject_cmd, matcher="Agent|Task", timeout=5)
 
 with open(settings_path, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2)

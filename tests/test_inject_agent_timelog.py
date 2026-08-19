@@ -71,12 +71,31 @@ def test_instruction_is_appended_to_the_prompt():
     assert "<time-log>" in prompt
 
 
-def test_sibling_tool_input_fields_survive():
-    """updatedInput carries the whole object, so subagent_type is not dropped."""
+def test_updated_input_carries_only_the_changed_key():
+    """updatedInput MERGES, so echoing every key is wrong, not merely redundant.
+
+    Each parallel PreToolUse hook sees the ORIGINAL input and last writer wins,
+    so echoing untouched keys would silently revert a concurrent hook's edit.
+    It also exposes unrelated keys to updatedInput schema revalidation.
+    """
     out = json.loads(_run(_agent_payload()))
-    assert out["hookSpecificOutput"]["updatedInput"]["subagent_type"] == (
-        "general-purpose"
-    )
+    assert set(out["hookSpecificOutput"]["updatedInput"]) == {"prompt"}
+
+
+def test_large_prompt_is_not_truncated():
+    """A prompt past the 64KB pipe buffer must still yield parseable JSON.
+
+    An earlier version called process.exit(0) after writing, which severed
+    stdout at 64KB. The output stayed exit-0 and looked healthy while being
+    unparseable, so Claude Code discarded it as "no decision" — the same silent
+    no-op this file exists to fix. Every other test here passes against that
+    build; only size catches it.
+    """
+    big = "X" * 200_000
+    out = json.loads(_run(_agent_payload(big)))
+    prompt = out["hookSpecificOutput"]["updatedInput"]["prompt"]
+    assert prompt.startswith(big)
+    assert "<time-log>" in prompt
 
 
 def test_second_pass_does_not_append_twice():

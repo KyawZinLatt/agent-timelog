@@ -68,18 +68,23 @@ Removes the hook files, strips the settings entries, and removes the rule block.
 
 ## Install — Claude Code plugin
 
-The `claude-plugin/` directory is a self-contained Claude Code plugin package. It
-registers all three hook events via `hooks/hooks.json` — no manual `settings.json` edit
-required.
-
-Install it per the Claude Code plugin documentation:
+This repository is itself a single-plugin marketplace, so no manual `settings.json`
+edit is required:
 
 ```bash
-claude plugin install ./claude-plugin
+/plugin marketplace add KyawZinLatt/agent-timelog
+/plugin install agent-timelog@agent-timelog
 ```
 
-The plugin uses `${CLAUDE_PLUGIN_ROOT}` to locate its scripts, so it works regardless of
-where Claude Code is installed.
+The repository root is the plugin root. `hooks/hooks.json` registers all five events —
+`Stop`, `PreCompact`, `SubagentStop`, `PostToolUse` and `PreToolUse` — and uses
+`${CLAUDE_PLUGIN_ROOT}` to locate its scripts, so it works regardless of where Claude
+Code is installed. `PYTHONPATH` is set to the plugin root so the hooks import the
+`timelog` package directly; there are no copies of the scripts to keep in sync.
+
+> The plugin and the `install.sh` path below both register the same hooks. **Use one or
+> the other, not both** — two registrations of the same hook mean it fires twice per
+> event, and every time-log entry is written twice.
 
 ---
 

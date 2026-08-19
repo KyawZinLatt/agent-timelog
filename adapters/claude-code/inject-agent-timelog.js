@@ -7,7 +7,8 @@
 // hookSpecificOutput.updatedInput. An earlier version of this hook echoed the
 // whole modified input object back on stdout, which newer Claude Code ignores —
 // it exits 0 with valid JSON, so the hook appeared healthy while doing nothing.
-// tests/test_inject_agent_timelog.py pins the output shape for that reason.
+// tests/test_inject_agent_timelog.py pins the output shape, and the size at
+// which stdout truncation would silently reintroduce the same no-op.
 //
 // Disable with TIMELOG_INJECT=0.
 
@@ -37,15 +38,15 @@ function main(raw) {
   if (!toolInput || typeof toolInput.prompt !== "string") return null;
   if (toolInput.prompt.includes(SENTINEL)) return null;
 
-  // Send the COMPLETE tool_input, not just the changed key: the contract does
-  // not promise a merge, and a partial object would drop sibling fields such as
-  // subagent_type.
+  // Send ONLY the key we change. updatedInput merges — the docs are explicit
+  // that it "replaces keys in the tool input object... only the keys you
+  // specify are changed". Echoing every key would clobber a concurrently
+  // running hook's edits (each hook sees the ORIGINAL input, last writer wins)
+  // and would expose every unrelated key to updatedInput schema revalidation.
   return {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
-      updatedInput: Object.assign({}, toolInput, {
-        prompt: toolInput.prompt + INSTRUCTION,
-      }),
+      updatedInput: { prompt: toolInput.prompt + INSTRUCTION },
     },
   };
 }
@@ -63,6 +64,9 @@ process.stdin.on("end", () => {
     // JSON could block the dispatch, and blocking is never worth a reminder.
     out = null;
   }
+  // No process.exit(0) here. It severs stdout at the 64KB pipe buffer, so a
+  // large prompt would emit truncated JSON — which Claude Code treats as "no
+  // decision" and ignores, reproducing the exact silent no-op this file exists
+  // to fix. Node exits 0 on its own once stdin ends and stdout drains.
   if (out) process.stdout.write(JSON.stringify(out));
-  process.exit(0);
 });

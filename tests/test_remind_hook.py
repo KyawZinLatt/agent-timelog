@@ -246,7 +246,13 @@ HOOK = os.path.join(REPO, "timelog", "remind_hook.py")
 
 
 def _run_hook(stdin_text, env_extra=None):
-    env = dict(os.environ)
+    # The subprocess runs remind_hook.py as a script, so `from timelog import
+    # core` needs the repo root on the path — without it 3 tests fail on a fresh
+    # clone or in CI, where PYTHONPATH is not exported. Drop inherited TIMELOG_*
+    # for the same reason test_claude_hook.py does: an exported TIMELOG_DEST
+    # would otherwise reach the operator's real log.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TIMELOG_")}
+    env["PYTHONPATH"] = REPO
     env.update(env_extra or {})
     return subprocess.run(
         [sys.executable, HOOK],
