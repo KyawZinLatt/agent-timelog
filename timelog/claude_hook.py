@@ -111,10 +111,42 @@ def resolve_destinations(project_dir):
     dest = os.environ.get("TIMELOG_DEST", "local").strip().lower()
     local = os.path.join(project_dir, LOG_FILENAME)
     if dest == "global":
-        return [resolve_global_path()]
-    if dest == "both":
-        return [local, resolve_global_path()]
-    return [local]
+        out = [resolve_global_path()]
+    elif dest == "both":
+        out = [local, resolve_global_path()]
+    else:
+        out = [local]
+    return _drop_protected_destinations(out)
+
+
+def _drop_protected_destinations(destinations):
+    """Under AGENT_TIMELOG_TEST, refuse to write anywhere under ~/.claude.
+
+    A test suite that can reach the operator's real log will eventually write to
+    it — a probe placed outside the directory a conftest happens to cover, a
+    doc example, a hand-run during install verification. That file is billing
+    evidence, so a stray fixture in it is a fabricated billable line.
+
+    Scrubbing the environment is the primary guard, but it is advisory: it only
+    works for code that opted into the fixture. This check is enforced by the
+    code that does the writing, so it holds regardless of how the process was
+    started. It is inert unless AGENT_TIMELOG_TEST is set, so production
+    behaviour — including a deliberate TIMELOG_DEST=both — is unchanged.
+    """
+    if not os.environ.get("AGENT_TIMELOG_TEST"):
+        return destinations
+    protected = os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude"))
+    kept = []
+    for d in destinations:
+        real = os.path.realpath(d)
+        if real == protected or real.startswith(protected + os.sep):
+            print(
+                "[timelog] AGENT_TIMELOG_TEST is set — refusing to write %s" % real,
+                file=sys.stderr,
+            )
+            continue
+        kept.append(d)
+    return kept
 
 
 def read_existing_entries(log_file):

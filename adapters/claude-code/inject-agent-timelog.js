@@ -24,17 +24,32 @@ Rules:
 - Duration: Nm · Nh · Nh Nm (e.g. 5m, 1h, 1h 30m)
 - Summary: no " | " inside; use commas or em-dashes
 - Q&A and discussion count as work — emit a real marker, not SKIP
-- Today's date: use current UTC date`;
+- Today's date: use current UTC date
 
-// A sentinel that survives the surrounding text changing, so a re-dispatched or
-// already-annotated prompt is not appended to twice.
-const SENTINEL = "End your final response with a time-log marker";
+Example of a valid marker:
+<time-log>2026-08-19 09:00Z–09:20Z | feature · backend | add retry to the sync job | 20m</time-log>
+
+<!-- agent-timelog:injected -->`;
+
+// Machine marker, appended with the instruction and matched on the way back in.
+// An English sentence would false-positive on any prompt that merely DISCUSSES
+// the instruction — in a repository about time-log markers, that is a live path,
+// and the result is a silently un-injected dispatch.
+const SENTINEL = "<!-- agent-timelog:injected -->";
+
+// MEDIUM-2: gate on the tool, not merely on "has a string prompt". The matcher
+// in hooks.json is the first line of defence but it lives in another file; a
+// hand-written registration with a wider matcher would otherwise reach any tool
+// carrying a prompt field.
+const AGENT_TOOLS = ["Agent", "Task"];
 
 function main(raw) {
-  if (process.env.TIMELOG_INJECT === "0") return null;
+  const off = String(process.env.TIMELOG_INJECT || "").toLowerCase();
+  if (["0", "false", "no", "off"].indexOf(off) !== -1) return null;
 
   const input = JSON.parse(raw);
-  const toolInput = input && input.tool_input;
+  if (!input || AGENT_TOOLS.indexOf(input.tool_name) === -1) return null;
+  const toolInput = input.tool_input;
   if (!toolInput || typeof toolInput.prompt !== "string") return null;
   if (toolInput.prompt.includes(SENTINEL)) return null;
 

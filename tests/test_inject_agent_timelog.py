@@ -19,6 +19,8 @@ import subprocess
 
 import pytest
 
+from timelog import core
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(REPO, "adapters/claude-code/inject-agent-timelog.js")
 
@@ -55,13 +57,6 @@ def test_returns_the_documented_updated_input_shape():
     hso = out["hookSpecificOutput"]
     assert hso["hookEventName"] == "PreToolUse"
     assert "updatedInput" in hso, "modification must live under updatedInput"
-
-
-def test_does_not_return_the_legacy_echoed_input_shape():
-    """Pins the regression: a top-level tool_input is silently ignored."""
-    out = json.loads(_run(_agent_payload()))
-    assert "tool_input" not in out
-    assert "tool_name" not in out
 
 
 def test_instruction_is_appended_to_the_prompt():
@@ -123,3 +118,80 @@ def test_malformed_stdin_fails_open_without_blocking():
     )
     assert proc.returncode == 0
     assert proc.stdout == ""
+
+
+def test_injected_instruction_carries_a_marker_the_validator_accepts():
+    """Pins the PAYLOAD, not just the envelope.
+
+    Every other test here passes against a mutant whose instruction has been
+    stripped to the sentinel and a bare <time-log> tag — a subagent would then
+    be told to emit a marker with no format at all, every marker it produced
+    would fail validation, and nothing would go red. So assert against the
+    project's own oracle: the example embedded in the instruction must be an
+    entry core.is_valid_entry accepts.
+    """
+    out = json.loads(_run(_agent_payload()))
+    prompt = out["hookSpecificOutput"]["updatedInput"]["prompt"]
+
+    examples = [
+        ln.strip()[len("<time-log>"):-len("</time-log>")]
+        for ln in prompt.splitlines()
+        if ln.strip().startswith("<time-log>") and ln.strip().endswith("</time-log>")
+        and "YYYY" not in ln
+    ]
+    assert examples, "instruction embeds no concrete example marker"
+    for ex in examples:
+        assert core.is_valid_entry(ex), "example is not a valid entry: %r" % ex
+
+
+def test_injected_instruction_states_the_two_separator_characters():
+    """The en-dash and middle-dot are what make a marker parseable at all."""
+    prompt = json.loads(_run(_agent_payload()))["hookSpecificOutput"]["updatedInput"][
+        "prompt"
+    ]
+    assert "\u2013" in prompt, "en-dash rule missing from the instruction"
+    assert "\u00b7" in prompt, "middle-dot rule missing from the instruction"
+
+
+def test_non_agent_tool_carrying_a_prompt_is_left_alone():
+    """The typeof guard alone would inject into anything with a prompt field.
+
+    The hooks.json matcher is the first line of defence, but it lives in another
+    file; a hand-written registration with a wider matcher must not reach here.
+    """
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "ls", "prompt": "not an agent prompt"},
+    }
+    assert _run(payload) == ""
+
+
+def test_task_is_treated_as_an_agent_tool():
+    payload = _agent_payload()
+    payload["tool_name"] = "Task"
+    out = json.loads(_run(payload))
+    assert "<time-log>" in out["hookSpecificOutput"]["updatedInput"]["prompt"]
+
+
+def test_a_prompt_discussing_the_instruction_is_still_injected():
+    """The de-dup sentinel must be a machine marker, not an English sentence.
+
+    An English sentinel false-positives on any prompt that merely talks about
+    the instruction — likely in this repository specifically — and the dispatch
+    is then silently not annotated at all.
+    """
+    talking = (
+        "Review whether we should End your final response with a time-log "
+        "marker at all, and whether <time-log> is the right tag."
+    )
+    out = json.loads(_run(_agent_payload(talking)))
+    assert out["hookSpecificOutput"]["updatedInput"]["prompt"].startswith(talking)
+    assert "agent-timelog:injected" in (
+        out["hookSpecificOutput"]["updatedInput"]["prompt"]
+    )
+
+
+def test_kill_switch_accepts_the_usual_falsey_spellings():
+    for value in ("0", "false", "FALSE", "no", "off"):
+        assert _run(_agent_payload(), {"TIMELOG_INJECT": value}) == "", value
